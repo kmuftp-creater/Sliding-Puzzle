@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>滑塊拼圖 v1.3.1</title>
+    
+    <!-- 引入 Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 自定義 Tailwind 設定 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#4A90E2',    // 原色藍
+                        primaryHover: '#357ABD',
+                        secondary: '#9B6EF3',  // 柔和紫
+                        success: '#5AC8A5',    // 成功
+                        error: '#F06292',      // 錯誤
+                        warning: '#F5A623',    // 警告/暫停
+                        background: '#F5F7FA', // 背景基底
+                        surface: '#FFFFFF',    // 卡片背景
+                        textMain: '#333333',   // 主要文字
+                        textSub: '#666666',    // 次要文字
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    },
+                    borderRadius: {
+                        'xl': '12px', 
+                        'lg': '8px',  
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #F5F7FA;
+            color: #333333;
+        }
+
+        /* 隱藏滾動條但保留功能 */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* 拼圖網格樣式 */
+        .puzzle-grid {
+            display: grid;
+            gap: 4px;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            position: relative;
+            background-color: #E0E0E0;
+            padding: 4px;
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        .puzzle-tile {
+            position: relative;
+            background-size: cover;
+            background-position: center;
+            transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+            cursor: pointer;
+            border-radius: 6px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            will-change: transform; 
+        }
+
+        .puzzle-tile:not(.blank-tile):hover {
+            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+            transform: translateY(-1px);
+            z-index: 10;
+        }
+
+        .puzzle-tile.blank-tile {
+            background: #F5F7FA !important;
+            background-image: none !important;
+            cursor: default;
+            box-shadow: none;
+            opacity: 0; /* 確保完全透明 */
+        }
+
+        .puzzle-tile.auto-moving {
+            border: 2px solid #4A90E2;
+            transform: scale(0.96);
+        }
+
+        /* 載入動畫 */
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #4A90E2;
+            border-radius: 50%;
+            width: 32px;
+            height: 32px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .dialog-backdrop {
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(4px);
+        }
+        
+        /* 歷史紀錄表格樣式修正 */
+        .history-table th {
+            @apply px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-200 bg-gray-50;
+        }
+        .history-table td {
+            @apply px-3 py-3 text-sm text-gray-700 border-b border-gray-100 align-middle;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans">
+
+    <!-- 主要內容區 (Main Content) -->
+    <main class="flex-grow w-full max-w-[1440px] mx-auto p-4 lg:p-8 flex flex-col h-[100dvh]">
+        
+        <!-- 手機版佈局優化：使用 flex-col，限制左側高度，讓右側拼圖自適應 -->
+        <div id="game-container" class="flex flex-col lg:flex-row gap-6 h-full overflow-hidden">
+            
+            <!-- 左側控制區 (5/12) -->
+            <!-- Mobile: max-height 45% to save space for puzzle. Desktop: full height -->
+            <section class="w-full lg:w-5/12 flex flex-col gap-4 shrink-0 lg:shrink max-h-[45vh] lg:max-h-full">
+                
+                <!-- 卡片：控制面板 -->
+                <div class="bg-surface rounded-xl shadow-sm border border-gray-100 p-4 lg:p-6 flex flex-col gap-4 h-full overflow-y-auto">
+                    
+                    <!-- Header -->
+                    <div class="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-gray-100 shrink-0">
+                        <div class="flex items-baseline gap-3">
+                            <h1 id="app-title" class="text-2xl lg:text-[32px] font-bold text-primary tracking-tight">滑塊拼圖</h1>
+                            <span id="version-display" class="text-textSub text-sm font-medium">v1.3.1</span>
+                        </div>
+                        
+                        <!-- 語言選單 -->
+                        <div class="relative">
+                            <select id="language-select" class="appearance-none bg-white border border-gray-300 hover:border-primary text-textMain text-sm rounded-lg px-3 py-1.5 pr-8 focus:outline-none focus:ring-2 focus:ring-primary/20 transition cursor-pointer">
+                                <option value="zh-TW" selected>繁體中文</option>
+                                <option value="zh-CN">簡體中文</option>
+                                <option value="en">English</option>
+                                <option value="ja">日本語</option>
+                                <option value="ko">한국어</option>
+                            </select>
+                            <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-500">
+                                <svg class="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 儀表板 -->
+                    <div class="bg-gradient-to-r from-primary to-secondary rounded-xl p-3 lg:p-4 text-white shadow-md grid grid-cols-3 gap-2 shrink-0">
+                        <div class="flex flex-col border-r border-white/20 pr-1">
+                            <span id="label-time" class="text-[10px] lg:text-xs opacity-80 uppercase tracking-wider">使用時間</span>
+                            <span class="text-lg lg:text-2xl font-bold font-mono"><span id="timer-display">0</span>s</span>
+                        </div>
+                        <div class="flex flex-col border-r border-white/20 px-1">
+                            <span id="label-moves" class="text-[10px] lg:text-xs opacity-80 uppercase tracking-wider">步數</span>
+                            <span class="text-lg lg:text-2xl font-bold font-mono" id="moves-display">0</span>
+                        </div>
+                        <!-- 狀態文字修復：允許換行 -->
+                        <div class="flex flex-col pl-1 justify-center min-w-0">
+                            <span id="label-status" class="text-[10px] lg:text-xs opacity-80 uppercase tracking-wider mb-1">狀態</span>
+                            <span id="status-text" class="text-xs lg:text-sm font-medium leading-tight break-words whitespace-normal">準備就緒</span>
+                        </div>
+                    </div>
+
+                    <!-- 設定選單 -->
+                    <div class="grid grid-cols-1 gap-4 shrink-0">
+                        <div class="flex flex-col gap-2">
+                            <label id="label-difficulty" class="text-sm font-semibold text-textMain">難度設定</label>
+                            <select id="grid-size-select" class="w-full bg-background border border-gray-200 text-textMain rounded-lg px-4 py-2 lg:py-3 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition">
+                                <option value="3" id="opt-easy">3 x 3 (簡單)</option>
+                                <option value="4" id="opt-hard">4 x 4 (困難)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- 操作按鈕群 -->
+                    <div class="grid grid-cols-2 gap-2 lg:gap-3 shrink-0">
+                        <input type="file" id="image-upload-input" accept="image/*" class="hidden">
+                        
+                        <button id="new-puzzle-button" class="col-span-1 bg-white border-2 border-primary text-primary font-bold py-2 px-3 rounded-lg hover:bg-blue-50 transition duration-200 text-xs lg:text-base">
+                            隨機圖片
+                        </button>
+                        
+                        <button id="upload-image-btn" class="col-span-1 bg-white border-2 border-primary text-primary font-bold py-2 px-3 rounded-lg hover:bg-blue-50 transition duration-200 flex justify-center items-center gap-2 text-xs lg:text-base">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 lg:h-5 lg:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                            </svg>
+                            <span id="btn-upload-text">上傳圖片</span>
+                        </button>
+
+                        <button id="history-button" class="col-span-2 bg-white border-2 border-gray-300 text-gray-600 font-bold py-2 px-3 rounded-lg hover:bg-gray-50 transition duration-200 flex justify-center items-center gap-2 text-xs lg:text-sm">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span id="btn-history-text">歷史成績</span>
+                        </button>
+
+                        <button id="start-button" class="col-span-2 bg-primary text-white font-bold py-2 lg:py-3 px-4 rounded-lg shadow-md hover:bg-primaryHover transition duration-200 text-base lg:text-lg mt-1">
+                            開始遊戲
+                        </button>
+
+                        <!-- 暫停按鈕 (初始隱藏) -->
+                        <button id="pause-button" class="col-span-2 bg-warning text-white font-bold py-2 lg:py-3 px-4 rounded-lg shadow-md hover:bg-yellow-500 transition duration-200 hidden flex items-center justify-center gap-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span id="btn-pause-text">暫停遊戲</span>
+                        </button>
+
+                        <button id="give-up-button" class="col-span-2 bg-error text-white font-bold py-2 lg:py-3 px-4 rounded-lg shadow-md hover:bg-red-400 transition duration-200 hidden">
+                            放棄遊戲 (AI 自動解題)
+                        </button>
+                    </div>
+
+                    <!-- 參考圖片預覽 (手機版縮小最小高度) -->
+                    <div class="flex-grow flex flex-col min-h-[100px] lg:min-h-[150px] shrink-0">
+                        <label id="label-preview" class="text-sm font-semibold text-textMain mb-2">目標圖案預覽</label>
+                        <div id="reference-scroll-container" class="w-full bg-background rounded-xl p-4 flex-grow flex items-center justify-center overflow-hidden border border-dashed border-gray-300 relative">
+                            <div id="image-loader" class="loader" style="display: none;"></div>
+                            
+                            <div id="reference-image-container" class="relative inline-block w-full h-full flex justify-center items-center">
+                                <img id="reference-image" src="" alt="參考圖片" class="max-w-full max-h-full object-contain rounded-lg shadow-sm" style="display: none;">
+                            </div>
+                            
+                            <!-- 圖片資訊 -->
+                            <div id="image-info" class="absolute bottom-0 left-0 w-full bg-white/90 backdrop-blur-sm p-2 lg:p-3 border-t border-gray-100 text-[10px] lg:text-xs text-textSub" style="display: none;">
+                                <p class="font-bold text-textMain truncate" id="artwork-title"></p>
+                                <p class="truncate" id="artwork-artist"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- 右側遊戲區 (7/12) -->
+            <section class="w-full lg:w-7/12 flex-grow flex flex-col min-h-0">
+                <div class="bg-surface rounded-xl shadow-sm border border-gray-100 p-4 lg:p-10 flex items-center justify-center h-full relative overflow-hidden">
+                    
+                    <!-- 背景裝飾 -->
+                    <div class="absolute -top-20 -right-20 w-40 lg:w-64 h-40 lg:h-64 bg-primary/5 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute -bottom-20 -left-20 w-40 lg:w-64 h-40 lg:h-64 bg-secondary/5 rounded-full blur-3xl pointer-events-none"></div>
+
+                    <!-- 遊戲區容器 - 保持正方形 -->
+                    <div class="relative w-full max-w-[600px] aspect-square shadow-xl rounded-xl">
+                        <!-- 拼圖盤面 -->
+                        <div id="puzzle-board" class="puzzle-grid">
+                            <!-- JS 動態生成拼圖塊 -->
+                        </div>
+
+                        <!-- 暫停遮罩 -->
+                        <div id="pause-overlay" class="hidden absolute top-0 left-0 w-full h-full bg-white/85 backdrop-blur-sm z-50 rounded-xl flex flex-col justify-center items-center">
+                            <div class="text-primary font-bold text-2xl mb-2" id="text-paused">遊戲已暫停</div>
+                            <div class="text-textSub text-sm" id="text-click-resume">點擊「繼續遊戲」以恢復</div>
+                        </div>
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- 頁腳 -->
+    <footer class="bg-surface border-t border-gray-200 mt-auto py-4 lg:py-6 shrink-0">
+        <div class="max-w-[1440px] mx-auto px-4 lg:px-8 flex justify-center items-center text-xs lg:text-sm text-textSub">
+            <div id="footer-copyright">
+                © 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.
+            </div>
+        </div>
+    </footer>
+
+    <!-- 通用訊息彈窗 -->
+    <div id="message-dialog" class="dialog hidden fixed inset-0 z-50 flex items-center justify-center dialog-backdrop">
+        <div class="bg-surface rounded-xl shadow-2xl p-8 max-w-sm w-full mx-4 transform transition-all scale-100 text-center border-t-4 border-primary">
+            <h2 id="message-title" class="text-2xl font-bold text-textMain mb-3"></h2>
+            <p id="message-text" class="text-textSub mb-6 leading-relaxed whitespace-pre-wrap"></p>
+            <button id="close-message" class="w-full bg-primary text-white font-bold py-3 px-6 rounded-lg hover:bg-primaryHover transition duration-200">
+                關閉
+            </button>
+        </div>
+    </div>
+
+    <!-- 歷史成績彈窗 (排版修正) -->
+    <div id="history-dialog" class="dialog hidden fixed inset-0 z-50 flex items-center justify-center dialog-backdrop">
+        <div class="bg-surface rounded-xl shadow-2xl p-6 w-full max-w-2xl mx-4 transform transition-all scale-100 flex flex-col max-h-[80vh]">
+            <div class="flex justify-between items-center mb-4 border-b border-gray-100 pb-2">
+                <h2 id="history-title" class="text-xl font-bold text-primary">歷史成績</h2>
+                <button id="close-history" class="text-gray-400 hover:text-gray-600 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            
+            <div class="flex-grow overflow-auto">
+                <table class="min-w-full divide-y divide-gray-200 history-table">
+                    <thead class="bg-gray-50 sticky top-0">
+                        <tr>
+                            <th id="th-date" class="text-left w-[25%]">日期</th>
+                            <th id="th-image" class="text-left w-[35%]">圖片</th>
+                            <th id="th-grid" class="text-center w-[15%]">版型</th>
+                            <th id="th-time" class="text-right w-[15%]">時間</th>
+                            <th id="th-moves" class="text-right w-[10%]">步數</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-list" class="bg-white divide-y divide-gray-200">
+                        <!-- JS 動態生成 -->
+                    </tbody>
+                </table>
+                <div id="no-history-msg" class="text-center text-gray-400 py-8 hidden">
+                    暫無紀錄
+                </div>
+            </div>
+            
+            <div class="mt-4 pt-2 border-t border-gray-100 text-right">
+                <button id="clear-history" class="text-sm text-red-400 hover:text-red-600 transition">清除所有紀錄</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 設定遊戲版本
+        const VERSION = 'v1.3.1';
+        document.getElementById('version-display').textContent = VERSION;
+
+        // 全域變數
+        let gridSize = 3;
+        let totalTiles = gridSize * gridSize;
+        const puzzleBoard = document.getElementById('puzzle-board');
+        const timerDisplay = document.getElementById('timer-display');
+        const movesDisplay = document.getElementById('moves-display');
+        const startButton = document.getElementById('start-button');
+        const pauseButton = document.getElementById('pause-button');
+        const newPuzzleButton = document.getElementById('new-puzzle-button');
+        const giveUpButton = document.getElementById('give-up-button');
+        const historyButton = document.getElementById('history-button');
+        const messageDialog = document.getElementById('message-dialog');
+        const messageTitle = document.getElementById('message-title');
+        const messageText = document.getElementById('message-text');
+        const closeMessageButton = document.getElementById('close-message');
+        const historyDialog = document.getElementById('history-dialog');
+        const closeHistoryButton = document.getElementById('close-history');
+        const clearHistoryButton = document.getElementById('clear-history');
+        const historyList = document.getElementById('history-list');
+        const loader = document.getElementById('image-loader');
+        const referenceImage = document.getElementById('reference-image');
+        const artworkTitle = document.getElementById('artwork-title');
+        const artworkArtist = document.getElementById('artwork-artist');
+        const gridSizeSelect = document.getElementById('grid-size-select');
+        const uploadImageBtn = document.getElementById('upload-image-btn');
+        const imageUploadInput = document.getElementById('image-upload-input');
+        const statusText = document.getElementById('status-text');
+        const languageSelect = document.getElementById('language-select');
+        const pauseOverlay = document.getElementById('pause-overlay');
+        
+        // --- 擴充的精選圖片清單 ---
+        const defaultImages = [
+            'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=800&q=80', // 1. Cat
+            'https://picsum.photos/id/169/800/800',  // 2
+            'https://picsum.photos/id/237/800/800',  // 3
+            'https://picsum.photos/id/433/800/800',  // 4
+            'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=800&q=80', // 5. Asian Beauty
+            'https://picsum.photos/id/593/800/800',  // 6
+            'https://picsum.photos/id/659/800/800',  // 7
+            'https://picsum.photos/id/1025/800/800', // 8
+            'https://picsum.photos/id/1062/800/800', // 9
+            'https://picsum.photos/id/1074/800/800', // 10
+            'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=800&q=80', // 11. Asian Beauty
+            'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=800&q=80', // 12
+            'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800&q=80', // 13
+            'https://images.unsplash.com/photo-1503185912284-5271ff81b9a8?w=800&q=80', // 14. Asian Beauty
+            'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&q=80', // 15
+            'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=800&q=80', // 16
+            'https://images.unsplash.com/photo-1519052537078-e6302a4968ef?w=800&q=80', // 17. Cat
+            'https://images.unsplash.com/photo-1517677130548-5f2c222942ef?w=800&q=80', // 18
+            'https://images.unsplash.com/photo-1524638431109-93d95c968f03?w=800&q=80', // 19. Asian Beauty
+            'https://images.unsplash.com/photo-1618336753974-aae8e04506aa?w=800&q=80', // 20
+            'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=800&q=80', // 21
+            'https://images.unsplash.com/photo-1560972550-aba3456b556c?w=800&q=80', // 22
+            'https://images.unsplash.com/photo-1495360019602-e05980bf549a?w=800&q=80', // 23. Asian Beauty/Scenery
+            'https://picsum.photos/id/10/800/800',
+            'https://picsum.photos/id/28/800/800',
+            'https://picsum.photos/id/29/800/800',
+            'https://picsum.photos/id/54/800/800',
+            'https://picsum.photos/id/1015/800/800',
+            'https://picsum.photos/id/1016/800/800',
+            'https://picsum.photos/id/1018/800/800'
+        ];
+
+        let availableImages = [...defaultImages];
+        const fallbackBase64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEX///+ZmZmO9AAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAJ0lEQVRoge3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAA/BfcYAAAAQ==";
+
+        let tiles = [];
+        let emptyTileIndex = totalTiles - 1;
+        let timer;
+        let timeElapsed = 0; 
+        let movesCount = 0;  
+        let isGameActive = false;
+        let isPaused = false;
+        let isLoading = false;
+        let blankTileDataUrl = '';
+        let currentImageSrc = ''; 
+        let currentImageName = '精選圖片'; 
+        let isAutoSolving = false;
+        let currentLang = 'zh-TW';
+
+        // --- 多國語言字典 ---
+        const translations = {
+            'zh-TW': {
+                title: '滑塊拼圖',
+                labelTime: '使用時間',
+                labelMoves: '步數',
+                labelStatus: '狀態',
+                statusReady: '準備就緒',
+                statusPlaying: '遊戲進行中',
+                statusPaused: '遊戲已暫停',
+                statusLoading: '圖片載入中...',
+                statusProcessing: '處理圖片中...',
+                statusRetry: '重試中',
+                statusAutoSolving: 'AI 計算中...',
+                statusSolvingSteps: '自動解題... (剩餘 {steps} 步)',
+                statusDone: '任務完成',
+                statusAiDone: 'AI 解題完成',
+                statusGameOver: '遊戲結束',
+                statusError: '無法解題',
+                labelDifficulty: '難度設定',
+                optEasy: '3 x 3 (簡單)',
+                optHard: '4 x 4 (困難)',
+                btnRandom: '隨機圖片',
+                btnUpload: '上傳圖片',
+                btnHistory: '歷史成績',
+                btnStart: '開始遊戲',
+                btnRestart: '重新開始',
+                btnPause: '暫停遊戲',
+                btnResume: '繼續遊戲',
+                btnGiveUp: '放棄遊戲 (AI 自動解題)',
+                btnClose: '關閉',
+                labelPreview: '目標圖案預覽',
+                textPausedTitle: '遊戲已暫停',
+                textPausedSub: '點擊「繼續遊戲」以恢復',
+                copyright: '© 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.',
+                msgSuccessTitle: '恭喜您！',
+                msgSuccessText: '恭喜完成 {size}x{size} 拼圖！',
+                msgTimeoutTitle: '時間到了',
+                msgTimeoutText: '時間到了，遊戲結束。',
+                msgErrorTitle: '錯誤',
+                msgErrorLoad: '圖片處理失敗，請嘗試其他圖片。',
+                msgErrorCanvas: '無法繪製圖片。',
+                msgErrorSecurity: '瀏覽器阻止了圖片裁切，請嘗試使用「上傳圖片」功能。',
+                msgErrorRead: '讀取圖片失敗',
+                imgRandomTitle: '精選圖片',
+                imgRandomArtist: '網路圖庫',
+                imgUploadTitle: '使用者上傳圖片',
+                imgUploadArtist: '本機檔案',
+                imgFallbackTitle: '預設圖案',
+                imgFallbackArtist: '系統保底',
+                histTitle: '歷史成績',
+                histDate: '日期',
+                histImage: '圖片',
+                histGrid: '版型',
+                histTime: '時間',
+                histMoves: '步數',
+                histNoRecord: '暫無紀錄',
+                histClear: '清除所有紀錄'
+            },
+            'zh-CN': {
+                title: '滑块拼图',
+                labelTime: '用时',
+                labelMoves: '步数',
+                labelStatus: '状态',
+                statusReady: '准备就绪',
+                statusPlaying: '游戏进行中',
+                statusPaused: '游戏已暂停',
+                statusLoading: '图片加载中...',
+                statusProcessing: '处理图片中...',
+                statusRetry: '重试中',
+                statusAutoSolving: 'AI 计算中...',
+                statusSolvingSteps: '自动解题... (剩余 {steps} 步)',
+                statusDone: '任务完成',
+                statusAiDone: 'AI 解题完成',
+                statusGameOver: '游戏结束',
+                statusError: '无法解题',
+                labelDifficulty: '难度设置',
+                optEasy: '3 x 3 (简单)',
+                optHard: '4 x 4 (困难)',
+                btnRandom: '随机图片',
+                btnUpload: '上传图片',
+                btnHistory: '历史成绩',
+                btnStart: '开始游戏',
+                btnRestart: '重新开始',
+                btnPause: '暂停游戏',
+                btnResume: '继续游戏',
+                btnGiveUp: '放弃游戏 (AI 自动解题)',
+                btnClose: '关闭',
+                labelPreview: '目标图案预览',
+                textPausedTitle: '游戏已暂停',
+                textPausedSub: '点击“继续游戏”以恢复',
+                copyright: '© 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.',
+                msgSuccessTitle: '恭喜您！',
+                msgSuccessText: '恭喜完成 {size}x{size} 拼图！',
+                msgTimeoutTitle: '时间到了',
+                msgTimeoutText: '时间到了，游戏结束。',
+                msgErrorTitle: '错误',
+                msgErrorLoad: '图片处理失败，请尝试其他图片。',
+                msgErrorCanvas: '无法绘制图片。',
+                msgErrorSecurity: '浏览器阻止了图片裁剪，请尝试使用“上传图片”功能。',
+                msgErrorRead: '读取图片失败',
+                imgRandomTitle: '精选图片',
+                imgRandomArtist: '网络图库',
+                imgUploadTitle: '用户上传图片',
+                imgUploadArtist: '本地文件',
+                imgFallbackTitle: '默认图案',
+                imgFallbackArtist: '系统保底',
+                histTitle: '历史成绩',
+                histDate: '日期',
+                histImage: '图片',
+                histGrid: '版型',
+                histTime: '时间',
+                histMoves: '步数',
+                histNoRecord: '暂无记录',
+                histClear: '清除所有记录'
+            },
+            'en': {
+                title: 'Slider Puzzle',
+                labelTime: 'Time',
+                labelMoves: 'Moves',
+                labelStatus: 'Status',
+                statusReady: 'Ready',
+                statusPlaying: 'Playing',
+                statusPaused: 'Paused',
+                statusLoading: 'Loading Image...',
+                statusProcessing: 'Processing...',
+                statusRetry: 'Retrying',
+                statusAutoSolving: 'AI Calculating...',
+                statusSolvingSteps: 'Auto Solving... ({steps} steps left)',
+                statusDone: 'Completed',
+                statusAiDone: 'AI Solved',
+                statusGameOver: 'Game Over',
+                statusError: 'Unsolvable',
+                labelDifficulty: 'Difficulty',
+                optEasy: '3 x 3 (Easy)',
+                optHard: '4 x 4 (Hard)',
+                btnRandom: 'Random Image',
+                btnUpload: 'Upload Image',
+                btnHistory: 'History',
+                btnStart: 'Start Game',
+                btnRestart: 'Restart',
+                btnPause: 'Pause',
+                btnResume: 'Resume',
+                btnGiveUp: 'Give Up (AI Auto-Solve)',
+                btnClose: 'Close',
+                labelPreview: 'Target Preview',
+                textPausedTitle: 'Game Paused',
+                textPausedSub: 'Click "Resume" to continue',
+                copyright: '© 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.',
+                msgSuccessTitle: 'Congratulations!',
+                msgSuccessText: 'You completed the {size}x{size} puzzle!',
+                msgTimeoutTitle: 'Time\'s Up',
+                msgTimeoutText: 'Time is up, game over.',
+                msgErrorTitle: 'Error',
+                msgErrorLoad: 'Failed to process image, please try another.',
+                msgErrorCanvas: 'Cannot draw image.',
+                msgErrorSecurity: 'Browser blocked image cropping. Please try "Upload Image".',
+                msgErrorRead: 'Failed to read image',
+                imgRandomTitle: 'Featured Image',
+                imgRandomArtist: 'Web Library',
+                imgUploadTitle: 'Uploaded Image',
+                imgUploadArtist: 'Local File',
+                imgFallbackTitle: 'Default Pattern',
+                imgFallbackArtist: 'System Fallback',
+                histTitle: 'Game History',
+                histDate: 'Date',
+                histImage: 'Image',
+                histGrid: 'Grid',
+                histTime: 'Time',
+                histMoves: 'Moves',
+                histNoRecord: 'No records found',
+                histClear: 'Clear History'
+            },
+            'ja': {
+                title: 'スライドパズル',
+                labelTime: '時間',
+                labelMoves: '手数',
+                labelStatus: 'ステータス',
+                statusReady: '準備完了',
+                statusPlaying: 'ゲーム中',
+                statusPaused: '一時停止中',
+                statusLoading: '画像を読み込み中...',
+                statusProcessing: '処理中...',
+                statusRetry: '再試行中',
+                statusAutoSolving: 'AI 計算中...',
+                statusSolvingSteps: '自動解決中... (残り {steps} 手)',
+                statusDone: 'ミッション完了',
+                statusAiDone: 'AI 解決完了',
+                statusGameOver: 'ゲームオーバー',
+                statusError: '解決不可能',
+                labelDifficulty: '難易度',
+                optEasy: '3 x 3 (簡単)',
+                optHard: '4 x 4 (難しい)',
+                btnRandom: 'ランダム画像',
+                btnUpload: '画像をアップロード',
+                btnHistory: '履歴',
+                btnStart: 'ゲーム開始',
+                btnRestart: 'リスタート',
+                btnPause: '一時停止',
+                btnResume: '再開',
+                btnGiveUp: '諦める (AI 自動解決)',
+                btnClose: '閉じる',
+                labelPreview: '完成図プレビュー',
+                textPausedTitle: '一時停止中',
+                textPausedSub: '「再開」をクリックして続行',
+                copyright: '© 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.',
+                msgSuccessTitle: 'おめでとうございます！',
+                msgSuccessText: '{size}x{size} パズルを完成させました！',
+                msgTimeoutTitle: '時間切れ',
+                msgTimeoutText: '時間が切れました。ゲームオーバーです。',
+                msgErrorTitle: 'エラー',
+                msgErrorLoad: '画像の処理に失敗しました。別の画像を試してください。',
+                msgErrorCanvas: '画像を描画できません。',
+                msgErrorSecurity: 'ブラウザが画像の切り抜きをブロックしました。「画像をアップロード」を試してください。',
+                msgErrorRead: '画像の読み込みに失敗しました',
+                imgRandomTitle: 'おすすめ画像',
+                imgRandomArtist: 'Web Library',
+                imgUploadTitle: 'アップロード画像',
+                imgUploadArtist: 'ローカルファイル',
+                imgFallbackTitle: 'デフォルトパターン',
+                imgFallbackArtist: 'システムフォールバック',
+                histTitle: 'プレイ履歴',
+                histDate: '日付',
+                histImage: '画像',
+                histGrid: 'グリッド',
+                histTime: '時間',
+                histMoves: '手数',
+                histNoRecord: '履歴なし',
+                histClear: '履歴を削除'
+            },
+            'ko': {
+                title: '슬라이딩 퍼즐',
+                labelTime: '시간',
+                labelMoves: '이동',
+                labelStatus: '상태',
+                statusReady: '준비 완료',
+                statusPlaying: '게임 중',
+                statusPaused: '일시 정지',
+                statusLoading: '이미지 로딩 중...',
+                statusProcessing: '처리 중...',
+                statusRetry: '재시도 중',
+                statusAutoSolving: 'AI 계산 중...',
+                statusSolvingSteps: '자동 해결 중... ({steps} 단계 남음)',
+                statusDone: '미션 완료',
+                statusAiDone: 'AI 해결 완료',
+                statusGameOver: '게임 오버',
+                statusError: '해결 불가',
+                labelDifficulty: '난이도 설정',
+                optEasy: '3 x 3 (쉬움)',
+                optHard: '4 x 4 (어려움)',
+                btnRandom: '랜덤 이미지',
+                btnUpload: '이미지 업로드',
+                btnHistory: '기록',
+                btnStart: '게임 시작',
+                btnRestart: '다시 시작',
+                btnPause: '일시 정지',
+                btnResume: '계속',
+                btnGiveUp: '포기 (AI 자동 해결)',
+                btnClose: '닫기',
+                labelPreview: '목표 그림 미리보기',
+                textPausedTitle: '일시 정지',
+                textPausedSub: '계속하려면 "계속"을 클릭하세요',
+                copyright: '© 2026 <a href="https://huobest.com/" target="_blank" class="text-primary hover:text-primaryHover hover:underline font-medium">霍家私塾</a>. All rights reserved.',
+                msgSuccessTitle: '축하합니다!',
+                msgSuccessText: '{size}x{size} 퍼즐을 완성했습니다!',
+                msgTimeoutTitle: '시간 종료',
+                msgTimeoutText: '시간이 종료되었습니다. 게임 오버.',
+                msgErrorTitle: '오류',
+                msgErrorLoad: '이미지 처리에 실패했습니다. 다른 이미지를 시도해주세요.',
+                msgErrorCanvas: '이미지를 그릴 수 없습니다.',
+                msgErrorSecurity: '브라우저가 이미지 자르기를 차단했습니다. "이미지 업로드" 기능을 사용해보세요.',
+                msgErrorRead: '이미지 읽기 실패',
+                imgRandomTitle: '추천 이미지',
+                imgRandomArtist: 'Web Library',
+                imgUploadTitle: '사용자 업로드 이미지',
+                imgUploadArtist: '로컬 파일',
+                imgFallbackTitle: '기본 패턴',
+                imgFallbackArtist: '시스템 기본값',
+                histTitle: '게임 기록',
+                histDate: '날짜',
+                histImage: '이미지',
+                histGrid: '그리드',
+                histTime: '시간',
+                histMoves: '이동',
+                histNoRecord: '기록 없음',
+                histClear: '기록 삭제'
+            }
+        };
+
+        function updateLanguage(lang) {
+            currentLang = lang;
+            const t = translations[lang];
+            
+            document.getElementById('app-title').textContent = t.title;
+            document.getElementById('label-time').textContent = t.labelTime;
+            document.getElementById('label-moves').textContent = t.labelMoves;
+            document.getElementById('label-status').textContent = t.labelStatus;
+            document.getElementById('label-difficulty').textContent = t.labelDifficulty;
+            document.getElementById('opt-easy').textContent = t.optEasy;
+            document.getElementById('opt-hard').textContent = t.optHard;
+            document.getElementById('new-puzzle-button').textContent = t.btnRandom;
+            document.getElementById('btn-upload-text').textContent = t.btnUpload;
+            document.getElementById('btn-history-text').textContent = t.btnHistory;
+            document.getElementById('footer-copyright').innerHTML = t.copyright;
+            
+            document.getElementById('history-title').textContent = t.histTitle;
+            document.getElementById('th-date').textContent = t.histDate;
+            document.getElementById('th-image').textContent = t.histImage;
+            document.getElementById('th-grid').textContent = t.histGrid;
+            document.getElementById('th-time').textContent = t.histTime;
+            document.getElementById('th-moves').textContent = t.histMoves;
+            document.getElementById('no-history-msg').textContent = t.histNoRecord;
+            document.getElementById('clear-history').textContent = t.histClear;
+
+            if (isPaused) {
+                document.getElementById('btn-pause-text').textContent = t.btnResume;
+            } else {
+                document.getElementById('btn-pause-text').textContent = t.btnPause;
+            }
+
+            if (startButton.textContent !== 'Start Game' && startButton.textContent !== '開始遊戲' && startButton.textContent !== 'ゲーム開始' && startButton.textContent !== '게임 시작' && startButton.textContent !== '开始游戏') {
+                 startButton.textContent = t.btnRestart;
+            } else {
+                 startButton.textContent = t.btnStart;
+            }
+            
+            document.getElementById('give-up-button').textContent = t.btnGiveUp;
+            document.getElementById('close-message').textContent = t.btnClose;
+            document.getElementById('label-preview').textContent = t.labelPreview;
+            document.getElementById('text-paused').textContent = t.textPausedTitle;
+            document.getElementById('text-click-resume').textContent = t.textPausedSub;
+
+            if(isPaused) {
+                statusText.textContent = t.statusPaused;
+            } else {
+                const currentStatus = statusText.textContent;
+                if (Object.values(translations).some(tr => tr.statusReady === currentStatus)) statusText.textContent = t.statusReady;
+                if (Object.values(translations).some(tr => tr.statusPlaying === currentStatus)) statusText.textContent = t.statusPlaying;
+                if (Object.values(translations).some(tr => tr.statusDone === currentStatus)) statusText.textContent = t.statusDone;
+                if (Object.values(translations).some(tr => tr.statusAiDone === currentStatus)) statusText.textContent = t.statusAiDone;
+                if (Object.values(translations).some(tr => tr.statusGameOver === currentStatus)) statusText.textContent = t.statusGameOver;
+            }
+        }
+
+        // --- 優先權隊列 ---
+        class MinHeap {
+            constructor() { this.heap = []; }
+            push(val) {
+                this.heap.push(val);
+                this.bubbleUp(this.heap.length - 1);
+            }
+            pop() {
+                if (this.heap.length === 0) return null;
+                const min = this.heap[0];
+                const last = this.heap.pop();
+                if (this.heap.length > 0) {
+                    this.heap[0] = last;
+                    this.bubbleDown(0);
+                }
+                return min;
+            }
+            bubbleUp(index) {
+                while (index > 0) {
+                    const parentIdx = Math.floor((index - 1) / 2);
+                    if (this.heap[parentIdx].f <= this.heap[index].f) break;
+                    [this.heap[parentIdx], this.heap[index]] = [this.heap[index], this.heap[parentIdx]];
+                    index = parentIdx;
+                }
+            }
+            bubbleDown(index) {
+                while (true) {
+                    let leftIdx = 2 * index + 1;
+                    let rightIdx = 2 * index + 2;
+                    let smallest = index;
+                    if (leftIdx < this.heap.length && this.heap[leftIdx].f < this.heap[smallest].f) smallest = leftIdx;
+                    if (rightIdx < this.heap.length && this.heap[rightIdx].f < this.heap[smallest].f) smallest = rightIdx;
+                    if (smallest === index) break;
+                    [this.heap[index], this.heap[smallest]] = [this.heap[smallest], this.heap[index]];
+                    index = smallest;
+                }
+            }
+            size() { return this.heap.length; }
+        }
+
+        // --- 拼圖求解器 ---
+        const PuzzleSolver = {
+            manhattan: (board, size) => {
+                let dist = 0;
+                for (let i = 0; i < board.length; i++) {
+                    const val = board[i];
+                    if (val === board.length - 1) continue;
+                    const targetRow = Math.floor(val / size);
+                    const targetCol = val % size;
+                    const currentRow = Math.floor(i / size);
+                    const currentCol = i % size;
+                    dist += Math.abs(currentRow - targetRow) + Math.abs(currentCol - targetCol);
+                }
+                return dist;
+            },
+            getNeighbors: (index, size) => {
+                const neighbors = [];
+                const row = Math.floor(index / size);
+                const col = index % size;
+                if (row > 0) neighbors.push(index - size);
+                if (row < size - 1) neighbors.push(index + size);
+                if (col > 0) neighbors.push(index - 1);
+                if (col < size - 1) neighbors.push(index + 1);
+                return neighbors;
+            },
+            solve: (initialBoard, size) => {
+                const startState = {
+                    board: [...initialBoard],
+                    blankIndex: initialBoard.indexOf(initialBoard.length - 1),
+                    g: 0,
+                    h: PuzzleSolver.manhattan(initialBoard, size),
+                    parent: null,
+                    move: null
+                };
+                startState.f = startState.g + startState.h * 4;
+
+                const openSet = new MinHeap();
+                openSet.push(startState);
+                const closedSet = new Set();
+                
+                let iterations = 0;
+                const maxIterations = 50000; 
+
+                while (openSet.size() > 0) {
+                    iterations++;
+                    if (iterations > maxIterations) break; 
+
+                    const current = openSet.pop();
+                    const boardStr = current.board.join(',');
+
+                    if (current.h === 0) {
+                        const path = [];
+                        let curr = current;
+                        while (curr.parent) {
+                            path.push(curr.move);
+                            curr = curr.parent;
+                        }
+                        return path.reverse();
+                    }
+
+                    if (closedSet.has(boardStr)) continue;
+                    closedSet.add(boardStr);
+
+                    const neighbors = PuzzleSolver.getNeighbors(current.blankIndex, size);
+                    for (const neighborIdx of neighbors) {
+                        const newBoard = [...current.board];
+                        [newBoard[current.blankIndex], newBoard[neighborIdx]] = [newBoard[neighborIdx], newBoard[current.blankIndex]];
+                        
+                        const h = PuzzleSolver.manhattan(newBoard, size);
+                        const g = current.g + 1;
+                        const f = g + h * 4;
+
+                        openSet.push({
+                            board: newBoard,
+                            blankIndex: neighborIdx,
+                            g: g,
+                            h: h,
+                            f: f,
+                            parent: current,
+                            move: neighborIdx
+                        });
+                    }
+                }
+                return [];
+            }
+        };
+
+        // --- 歷史紀錄功能 ---
+        function saveRecord() {
+            const record = {
+                date: new Date().toISOString(),
+                image: currentImageName,
+                time: timeElapsed,
+                moves: movesCount,
+                grid: `${gridSize}x${gridSize}`
+            };
+            
+            let history = JSON.parse(localStorage.getItem('sliding_puzzle_records') || '[]');
+            history.unshift(record); 
+            if (history.length > 50) history.pop(); 
+            localStorage.setItem('sliding_puzzle_records', JSON.stringify(history));
+        }
+
+        function loadHistory() {
+            const history = JSON.parse(localStorage.getItem('sliding_puzzle_records') || '[]');
+            historyList.innerHTML = '';
+            
+            if (history.length === 0) {
+                document.getElementById('no-history-msg').classList.remove('hidden');
+            } else {
+                document.getElementById('no-history-msg').classList.add('hidden');
+                history.forEach(rec => {
+                    const date = new Date(rec.date).toLocaleString(currentLang === 'en' ? 'en-US' : 'zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                    const row = document.createElement('tr');
+                    row.innerHTML = `
+                        <td>${date}</td>
+                        <td class="truncate max-w-[120px]" title="${rec.image}">${rec.image}</td>
+                        <td class="text-center">${rec.grid}</td>
+                        <td class="text-right">${rec.time}s</td>
+                        <td class="text-right">${rec.moves}</td>
+                    `;
+                    historyList.appendChild(row);
+                });
+            }
+            historyDialog.classList.remove('hidden');
+        }
+
+        function clearHistory() {
+            if(confirm('確定要清除所有歷史紀錄嗎？')) {
+                localStorage.removeItem('sliding_puzzle_records');
+                loadHistory();
+            }
+        }
+
+        // --- 隨機圖片邏輯 (不重複) ---
+        function getRandomImage() {
+            if (availableImages.length === 0) {
+                availableImages = [...defaultImages];
+            }
+            const randomIndex = Math.floor(Math.random() * availableImages.length);
+            const selectedImage = availableImages[randomIndex];
+            availableImages.splice(randomIndex, 1);
+            return {
+                url: selectedImage,
+                originalIndex: defaultImages.indexOf(selectedImage)
+            };
+        }
+
+        // --- 核心遊戲邏輯 ---
+
+        function updateGridCSS() {
+            puzzleBoard.style.gridTemplateColumns = `repeat(${gridSize}, 1fr)`;
+            puzzleBoard.style.gridTemplateRows = `repeat(${gridSize}, 1fr)`;
+            totalTiles = gridSize * gridSize;
+            emptyTileIndex = totalTiles - 1;
+        }
+
+        function showMessage(titleKey, textKey, type = 'info', textParams = {}) {
+            const t = translations[currentLang];
+            let text = t[textKey] || textKey; 
+            
+            // 全域替換
+            for (const [key, value] of Object.entries(textParams)) {
+                text = text.split(`{${key}}`).join(value);
+            }
+
+            messageTitle.textContent = t[titleKey] || titleKey;
+            messageText.textContent = text;
+            
+            if (type === 'success') {
+                messageTitle.className = "text-2xl font-bold text-success mb-3";
+                document.querySelector('#message-dialog > div').className = "bg-surface rounded-xl shadow-2xl p-8 max-w-sm w-full mx-4 transform transition-all scale-100 text-center border-t-4 border-success";
+                closeMessageButton.className = "w-full bg-success text-white font-bold py-3 px-6 rounded-lg hover:bg-[#4AB895] transition duration-200";
+            } else if (type === 'error') {
+                messageTitle.className = "text-2xl font-bold text-error mb-3";
+                document.querySelector('#message-dialog > div').className = "bg-surface rounded-xl shadow-2xl p-8 max-w-sm w-full mx-4 transform transition-all scale-100 text-center border-t-4 border-error";
+                closeMessageButton.className = "w-full bg-error text-white font-bold py-3 px-6 rounded-lg hover:bg-[#E91E63] transition duration-200";
+            } else {
+                messageTitle.className = "text-2xl font-bold text-primary mb-3";
+                document.querySelector('#message-dialog > div').className = "bg-surface rounded-xl shadow-2xl p-8 max-w-sm w-full mx-4 transform transition-all scale-100 text-center border-t-4 border-primary";
+                closeMessageButton.className = "w-full bg-primary text-white font-bold py-3 px-6 rounded-lg hover:bg-primaryHover transition duration-200";
+            }
+
+            messageDialog.classList.remove('hidden');
+        }
+
+        function closeMessage() {
+            messageDialog.classList.add('hidden');
+        }
+
+        function isSolved() {
+            for (let i = 0; i < totalTiles - 1; i++) {
+                if (tiles[i] && parseInt(tiles[i].dataset.originalIndex) !== i) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        function handleGameOver(resultType) {
+            isGameActive = false;
+            isPaused = false;
+            clearInterval(timer);
+            isAutoSolving = false;
+            const t = translations[currentLang];
+            
+            pauseButton.classList.add('hidden');
+            pauseOverlay.classList.add('hidden');
+            
+            const blankTile = document.querySelector('.blank-tile');
+            if (blankTile) {
+                blankTile.style.backgroundImage = `url(${blankTileDataUrl})`;
+                blankTile.classList.remove('blank-tile');
+                blankTile.classList.remove('auto-moving');
+                blankTile.style.opacity = '1';
+            }
+            
+            if (resultType === 'success') {
+                showMessage('msgSuccessTitle', 'msgSuccessText', 'success', {size: gridSize});
+                statusText.textContent = t.statusDone;
+                statusText.className = "text-base font-bold text-success";
+                saveRecord(); 
+            } else if (resultType === 'auto') {
+                statusText.textContent = t.statusAiDone;
+            } else {
+                showMessage('msgTimeoutTitle', 'msgTimeoutText', 'error');
+                statusText.textContent = t.statusGameOver;
+            }
+
+            newPuzzleButton.disabled = false;
+            uploadImageBtn.disabled = false;
+            gridSizeSelect.disabled = false;
+            startButton.disabled = false;
+            startButton.textContent = t.btnRestart;
+            
+            giveUpButton.style.display = 'none';
+            giveUpButton.classList.add('hidden');
+        }
+
+        function togglePause() {
+            if (!isGameActive || isAutoSolving) return;
+            const t = translations[currentLang];
+            
+            isPaused = !isPaused;
+            
+            if (isPaused) {
+                document.getElementById('btn-pause-text').textContent = t.btnResume;
+                statusText.textContent = t.statusPaused;
+                statusText.className = "text-base font-bold text-warning";
+                pauseOverlay.classList.remove('hidden');
+                puzzleBoard.style.pointerEvents = 'none';
+                giveUpButton.disabled = true;
+            } else {
+                document.getElementById('btn-pause-text').textContent = t.btnPause;
+                statusText.textContent = t.statusPlaying;
+                statusText.className = "text-base font-bold text-white";
+                pauseOverlay.classList.add('hidden');
+                puzzleBoard.style.pointerEvents = 'auto';
+                giveUpButton.disabled = false;
+            }
+        }
+
+        function canMove(tileIndex) {
+            const blankRow = Math.floor(emptyTileIndex / gridSize);
+            const blankCol = emptyTileIndex % gridSize;
+            const tileRow = Math.floor(tileIndex / gridSize);
+            const tileCol = tileIndex % gridSize;
+
+            if (tileRow === blankRow) {
+                return Math.abs(tileCol - blankCol) === 1;
+            } else if (tileCol === blankCol) {
+                return Math.abs(tileRow - blankRow) === 1;
+            }
+            return false;
+        }
+
+        function moveTile(tileElement, isAuto = false) {
+            if ((!isGameActive || isPaused) && !isAuto) return;
+
+            const tileIndex = tiles.indexOf(tileElement);
+            if (!canMove(tileIndex)) return;
+
+            const temp = document.createElement('div');
+            puzzleBoard.insertBefore(temp, tiles[emptyTileIndex]);
+            puzzleBoard.insertBefore(tiles[emptyTileIndex], tiles[tileIndex]);
+            puzzleBoard.insertBefore(tiles[tileIndex], temp);
+            temp.remove();
+
+            [tiles[tileIndex], tiles[emptyTileIndex]] = [tiles[emptyTileIndex], tiles[tileIndex]];
+            emptyTileIndex = tileIndex;
+
+            // 增加步數
+            if (!isAuto) {
+                movesCount++;
+                movesDisplay.textContent = movesCount;
+            }
+
+            if (isSolved() && !isAutoSolving) {
+                handleGameOver('success');
+            }
+        }
+
+        function shuffleTiles(puzzleTiles) {
+            let workingTiles = [...puzzleTiles];
+            let currentEmptyIdx = workingTiles.findIndex(t => t.classList.contains('blank-tile'));
+            const steps = gridSize === 3 ? 80 : 150;
+            let lastIdx = -1;
+
+            for (let i = 0; i < steps; i++) {
+                const neighbors = [];
+                const row = Math.floor(currentEmptyIdx / gridSize);
+                const col = currentEmptyIdx % gridSize;
+                
+                if (row > 0) neighbors.push(currentEmptyIdx - gridSize);
+                if (row < gridSize - 1) neighbors.push(currentEmptyIdx + gridSize);
+                if (col > 0) neighbors.push(currentEmptyIdx - 1);
+                if (col < gridSize - 1) neighbors.push(currentEmptyIdx + 1);
+
+                const validNeighbors = neighbors.filter(n => n !== lastIdx);
+                const nextIdx = validNeighbors[Math.floor(Math.random() * validNeighbors.length)];
+
+                [workingTiles[currentEmptyIdx], workingTiles[nextIdx]] = [workingTiles[nextIdx], workingTiles[currentEmptyIdx]];
+                lastIdx = currentEmptyIdx;
+                currentEmptyIdx = nextIdx;
+            }
+            return workingTiles;
+        }
+
+        function autoSolve() {
+            if (isAutoSolving) return;
+            isAutoSolving = true;
+            const t = translations[currentLang];
+            statusText.textContent = t.statusAutoSolving;
+            clearInterval(timer);
+            
+            // Hide pause button during auto solve
+            pauseButton.classList.add('hidden');
+            
+            giveUpButton.disabled = true;
+            giveUpButton.textContent = "Processing..."; 
+            puzzleBoard.style.pointerEvents = 'none';
+
+            setTimeout(() => {
+                const currentBoard = tiles.map(tile => parseInt(tile.dataset.originalIndex));
+                const path = PuzzleSolver.solve(currentBoard, gridSize);
+                
+                if (path.length === 0) {
+                    statusText.textContent = t.statusError;
+                    handleGameOver("auto");
+                    return;
+                }
+
+                statusText.textContent = t.statusSolvingSteps.replace('{steps}', path.length);
+
+                let step = 0;
+                const intervalTime = 150;
+
+                const moveInterval = setInterval(() => {
+                    if (step >= path.length) {
+                        clearInterval(moveInterval);
+                        puzzleBoard.style.pointerEvents = 'auto';
+                        handleGameOver("auto");
+                        return;
+                    }
+
+                    const targetIndex = path[step];
+                    const tileToMove = tiles[targetIndex];
+                    
+                    tileToMove.classList.add('auto-moving');
+                    setTimeout(() => tileToMove.classList.remove('auto-moving'), 100);
+                    
+                    moveTile(tileToMove, true);
+                    
+                    statusText.textContent = t.statusSolvingSteps.replace('{steps}', path.length - step - 1);
+                    step++;
+                }, intervalTime);
+
+            }, 50);
+        }
+
+        // --- 圖片處理 ---
+
+        function createPuzzleTiles(imageUrl, autoStart = false) {
+            // 清除 DOM
+            puzzleBoard.innerHTML = '';
+            // 重新插入暫停遮罩 (因為被 innerHTML 清掉了)
+            puzzleBoard.appendChild(pauseOverlay);
+            
+            tiles = [];
+            updateGridCSS();
+            const t = translations[currentLang];
+
+            const img = new Image();
+            if (imageUrl.startsWith('http')) {
+                img.crossOrigin = 'Anonymous';
+            }
+            
+            img.onload = () => {
+                currentImageSrc = imageUrl;
+                const canvas = document.createElement('canvas');
+                const size = Math.min(img.width, img.height);
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                const xOffset = (img.width - size) / 2;
+                const yOffset = (img.height - size) / 2;
+                
+                try {
+                    ctx.drawImage(img, xOffset, yOffset, size, size, 0, 0, size, size);
+                } catch (e) {
+                    console.error("Canvas draw error", e);
+                    showMessage("msgErrorTitle", "msgErrorCanvas", 'error');
+                    return;
+                }
+
+                // 更新預覽圖
+                const croppedDataUrl = canvas.toDataURL('image/png');
+                referenceImage.src = croppedDataUrl;
+                
+                // 建立拼圖塊
+                try {
+                    for (let i = 0; i < totalTiles; i++) {
+                        const tile = document.createElement('div');
+                        tile.classList.add('puzzle-tile');
+                        tile.dataset.originalIndex = i;
+
+                        const row = Math.floor(i / gridSize);
+                        const col = i % gridSize;
+                        const tileWidth = canvas.width / gridSize;
+                        const tileHeight = canvas.height / gridSize;
+
+                        const tileCanvas = document.createElement('canvas');
+                        tileCanvas.width = tileWidth;
+                        tileCanvas.height = tileHeight;
+                        const tileCtx = tileCanvas.getContext('2d');
+                        tileCtx.drawImage(canvas, col * tileWidth, row * tileHeight, tileWidth, tileHeight, 0, 0, tileWidth, tileHeight);
+                        
+                        const tileDataUrl = tileCanvas.toDataURL('image/png');
+                        tile.style.backgroundImage = `url(${tileDataUrl})`;
+
+                        if (i === totalTiles - 1) {
+                            tile.classList.add('blank-tile');
+                            tile.style.backgroundImage = 'none'; // 重要：覆蓋圖片
+                            blankTileDataUrl = tileDataUrl; // 儲存正確答案
+                        }
+
+                        tiles.push(tile);
+                    }
+                } catch (e) {
+                    console.error("Security Error:", e);
+                    isLoading = false;
+                    loader.style.display = 'none';
+                    showMessage('msgErrorTitle', 'msgErrorSecurity', 'error');
+                    startButton.disabled = true;
+                    return;
+                }
+
+                // 初始生成不洗牌，直接按順序加入
+                tiles.forEach(tile => puzzleBoard.appendChild(tile));
+                emptyTileIndex = totalTiles - 1;
+
+                // 如果是按了「開始/重新開始」，則進行洗牌
+                if (autoStart) {
+                    const shuffledTiles = shuffleTiles(tiles);
+                    // 清空盤面重新插入洗牌後的順序 (保留 pauseOverlay)
+                    tiles.forEach(t => t.remove());
+                    shuffledTiles.forEach(tile => puzzleBoard.appendChild(tile));
+                    tiles = shuffledTiles;
+                    emptyTileIndex = tiles.findIndex(tile => tile.classList.contains('blank-tile'));
+                    
+                    startTheGameLogic();
+                }
+
+                isLoading = false;
+                loader.style.display = 'none';
+                
+                statusText.textContent = t.statusReady;
+                statusText.className = "text-base font-medium";
+                startButton.disabled = false;
+                newPuzzleButton.disabled = false;
+                uploadImageBtn.disabled = false;
+                gridSizeSelect.disabled = false;
+            };
+            
+            img.onerror = () => {
+                console.error("圖片繪製失敗:", imageUrl);
+                isLoading = false;
+                loader.style.display = 'none';
+                showMessage('msgErrorTitle', 'msgErrorLoad', 'error');
+                startButton.disabled = false;
+                newPuzzleButton.disabled = false;
+            };
+            img.src = imageUrl;
+        }
+
+        async function fetchPuzzleImage(retryCount = 0) {
+            if (isLoading && retryCount === 0) return;
+            isLoading = true;
+            const t = translations[currentLang];
+            
+            if (retryCount === 0) {
+                statusText.textContent = t.statusLoading;
+                startButton.disabled = true;
+                newPuzzleButton.disabled = true;
+                uploadImageBtn.disabled = true;
+                gridSizeSelect.disabled = true;
+                
+                giveUpButton.style.display = 'none';
+                giveUpButton.classList.add('hidden');
+                pauseButton.classList.add('hidden');
+                
+                loader.style.display = 'block';
+                referenceImage.style.display = 'none';
+                document.getElementById('image-info').style.display = 'none';
+            } else {
+                statusText.textContent = `${t.statusRetry} (${retryCount}/3)...`;
+            }
+            
+            const selection = getRandomImage();
+            const selectedImage = selection.url;
+            const originalIndex = selection.originalIndex;
+            
+            setTimeout(async () => {
+                try {
+                    await new Promise((resolve, reject) => {
+                        const img = new Image();
+                        img.crossOrigin = 'Anonymous'; 
+                        
+                        img.onload = () => {
+                            referenceImage.style.display = 'block';
+                            document.getElementById('image-info').style.display = 'block';
+                            createPuzzleTiles(img.src);
+                            resolve();
+                        };
+                        img.onerror = () => {
+                            reject(new Error('圖片載入失敗'));
+                        };
+                        img.src = selectedImage;
+                    });
+
+                    artworkTitle.textContent = `${t.imgRandomTitle} ${originalIndex + 1}`;
+                    artworkArtist.textContent = t.imgRandomArtist;
+                    currentImageName = `${t.imgRandomTitle} ${originalIndex + 1}`; 
+
+                } catch (error) {
+                    console.error('圖片載入錯誤:', error);
+                    
+                    if (retryCount < 3) {
+                        fetchPuzzleImage(retryCount + 1);
+                    } else {
+                        referenceImage.style.display = 'block';
+                        document.getElementById('image-info').style.display = 'block';
+                        artworkTitle.textContent = t.imgFallbackTitle;
+                        artworkArtist.textContent = t.imgFallbackArtist;
+                        currentImageName = t.imgFallbackTitle;
+                        createPuzzleTiles(fallbackBase64);
+                    }
+                }
+            }, 100);
+        }
+
+        uploadImageBtn.addEventListener('click', () => {
+            imageUploadInput.click();
+        });
+
+        imageUploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            if (isLoading) return;
+            isLoading = true;
+            const t = translations[currentLang];
+            statusText.textContent = t.statusProcessing;
+            
+            clearInterval(timer);
+            isGameActive = false;
+            timeElapsed = 0;
+            movesCount = 0;
+            timerDisplay.textContent = '0';
+            movesDisplay.textContent = '0';
+            startButton.textContent = t.btnStart;
+            
+            giveUpButton.style.display = 'none';
+            giveUpButton.classList.add('hidden');
+            pauseButton.classList.add('hidden');
+            pauseOverlay.classList.add('hidden');
+            
+            startButton.disabled = true;
+            newPuzzleButton.disabled = true;
+            uploadImageBtn.disabled = true;
+            gridSizeSelect.disabled = true;
+            loader.style.display = 'block';
+            referenceImage.style.display = 'none';
+            document.getElementById('image-info').style.display = 'none';
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const imageUrl = event.target.result;
+                referenceImage.style.display = 'block';
+                document.getElementById('image-info').style.display = 'block';
+                artworkTitle.textContent = t.imgUploadTitle;
+                artworkArtist.textContent = t.imgUploadArtist;
+                currentImageName = t.imgUploadTitle;
+                createPuzzleTiles(imageUrl);
+                imageUploadInput.value = '';
+            };
+            reader.onerror = () => {
+                isLoading = false;
+                loader.style.display = 'none';
+                showMessage('msgErrorTitle', 'msgErrorRead', 'error');
+                startButton.disabled = false;
+                newPuzzleButton.disabled = false;
+                uploadImageBtn.disabled = false;
+                gridSizeSelect.disabled = false;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        gridSizeSelect.addEventListener('change', (e) => {
+            const newSize = parseInt(e.target.value);
+            if (newSize === gridSize) return;
+
+            gridSize = newSize;
+            
+            clearInterval(timer);
+            isGameActive = false;
+            isPaused = false;
+            timeElapsed = 0;
+            movesCount = 0;
+            timerDisplay.textContent = '0';
+            movesDisplay.textContent = '0';
+            const t = translations[currentLang];
+            startButton.textContent = t.btnStart;
+            
+            giveUpButton.style.display = 'none';
+            giveUpButton.classList.add('hidden');
+            pauseButton.classList.add('hidden');
+            pauseOverlay.classList.add('hidden');
+            
+            giveUpButton.disabled = false;
+            giveUpButton.textContent = t.btnGiveUp;
+
+            if (currentImageSrc) {
+                isLoading = true;
+                loader.style.display = 'block';
+                createPuzzleTiles(currentImageSrc);
+            } else {
+                fetchPuzzleImage();
+            }
+        });
+
+        function startTheGameLogic() {
+            isGameActive = true;
+            isPaused = false;
+            const t = translations[currentLang];
+            
+            // Reset for new game
+            timeElapsed = 0;
+            movesCount = 0;
+            timerDisplay.textContent = '0';
+            movesDisplay.textContent = '0';
+            
+            statusText.textContent = t.statusPlaying;
+            statusText.className = "text-sm font-medium leading-snug whitespace-normal break-words text-white"; 
+            
+            startButton.disabled = true;
+            newPuzzleButton.disabled = true;
+            uploadImageBtn.disabled = true;
+            gridSizeSelect.disabled = true;
+            
+            giveUpButton.disabled = false;
+            giveUpButton.textContent = t.btnGiveUp;
+            giveUpButton.style.display = 'block';
+            giveUpButton.classList.remove('hidden');
+            
+            pauseButton.classList.remove('hidden');
+            document.getElementById('btn-pause-text').textContent = t.btnPause;
+            pauseOverlay.classList.add('hidden');
+            puzzleBoard.style.pointerEvents = 'auto';
+
+            timer = setInterval(() => {
+                if (!isPaused) {
+                    timeElapsed++; 
+                    timerDisplay.textContent = timeElapsed;
+                }
+            }, 1000);
+        }
+
+        startButton.addEventListener('click', () => {
+            const t = translations[currentLang];
+            // Restart Logic
+            if (startButton.textContent === t.btnRestart) {
+                if (isLoading) return;
+                clearInterval(timer);
+                isGameActive = false;
+                isLoading = true;
+                loader.style.display = 'block';
+                // Trigger recreation AND auto-start (which shuffles)
+                createPuzzleTiles(currentImageSrc, true); 
+            } else {
+                // First Start
+                if (isGameActive) return;
+                // Need to shuffle for the first time start too if not already?
+                // Actually initial createPuzzleTiles doesn't shuffle.
+                // So "Start Game" should shuffle.
+                // Let's modify createPuzzleTiles to accept a shuffle flag or handle it here.
+                
+                // Better: Just recreate and shuffle.
+                if (isLoading) return;
+                isLoading = true;
+                loader.style.display = 'block';
+                createPuzzleTiles(currentImageSrc, true);
+            }
+        });
+
+        newPuzzleButton.addEventListener('click', () => {
+            if (isLoading) return;
+            clearInterval(timer);
+            isGameActive = false;
+            isPaused = false;
+            timeElapsed = 0;
+            movesCount = 0;
+            timerDisplay.textContent = '0';
+            movesDisplay.textContent = '0';
+            pauseButton.classList.add('hidden');
+            pauseOverlay.classList.add('hidden');
+            fetchPuzzleImage();
+            const t = translations[currentLang];
+            startButton.textContent = t.btnStart;
+            closeMessage();
+        });
+
+        giveUpButton.addEventListener('click', () => {
+            if (!isGameActive) return;
+            autoSolve();
+        });
+        
+        historyButton.addEventListener('click', loadHistory);
+        closeHistoryButton.addEventListener('click', () => historyDialog.classList.add('hidden'));
+        clearHistoryButton.addEventListener('click', clearHistory);
+        
+        pauseButton.addEventListener('click', togglePause);
+        pauseOverlay.addEventListener('click', togglePause);
+
+        puzzleBoard.addEventListener('click', (event) => {
+            if(isAutoSolving) return;
+            const tile = event.target.closest('.puzzle-tile');
+            if (tile && !tile.classList.contains('blank-tile')) {
+                moveTile(tile);
+            }
+        });
+
+        closeMessageButton.addEventListener('click', closeMessage);
+
+        languageSelect.addEventListener('change', (e) => {
+            updateLanguage(e.target.value);
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            updateGridCSS();
+            startButton.disabled = true;
+            newPuzzleButton.disabled = true;
+            uploadImageBtn.disabled = true;
+            gridSizeSelect.disabled = true;
+            fetchPuzzleImage();
+        });
+
+    </script>
+</body>
+</html>
